@@ -17,12 +17,17 @@ a = Analysis(
         ('autenticacao', 'autenticacao'),
     ],
     hiddenimports=[
+        # Banco de dados
         'psycopg2',
         'psycopg2.extensions',
+
+        # Autenticação
         'autenticacao',
         'autenticacao.session',
         'autenticacao.session_manager',
         'autenticacao.helpers_autenticacao',
+
+        # Utils
         'utils',
         'utils.utils_bd',
         'utils.utils',
@@ -33,38 +38,46 @@ a = Analysis(
         'utils.validacao',
         'utils.email_service',
         'utils.config_app',
+        'utils.button_style',  # ✅ Adicionado — usado nos botões
+
+        # Módulos do sistema
         'controle.movimentacoes',
         'controle.email_envio',
         'admin.utilizadores_tab',
         'admin.admin',
         'admin.log_viewer_tab',
         'relatorios.relatorios_tab',
-        # Matplotlib + dependências
-        'numpy',
-        'matplotlib',
-        'matplotlib.backends',
-        'matplotlib.backends.backend_qtagg',
-        'matplotlib.figure',
-        'datetime',
+
+        # Relatórios
         'reportlab',
         'reportlab.lib',
         'reportlab.lib.styles',
         'reportlab.lib.pagesizes',
         'reportlab.platypus',
         'reportlab.pdfbase',
+        'reportlab.pdfbase.pdfmetrics',  # ✅ Adicionado — evita erro de fonte
+
+        # E-mail
         'email',
         'email.mime.multipart',
         'email.mime.text',
+
+        # Validação e segurança
         'email_validator',
         'bcrypt',
+
+        # Outros
+        'datetime',
+        'pathlib',
     ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
-        'pyzbar', 'qrcode', 'cv2',  # ✅ Só isso excluímos
+        'pyzbar',
+        'qrcode',
+        'cv2',
         'tkinter',
-        # ❌ REMOVIDO: numpy, matplotlib — não excluir mais!
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
@@ -88,11 +101,11 @@ exe = EXE(
     upx=True,
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=False,
+    console=False,  # ✅ False = sem janela de terminal (só a interface gráfica)
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    # icon='assets/icon.ico'  # Descomente só se o arquivo existir!
+    # icon='assets/icon.ico'  # ✅ Descomente quando tiver o ícone pronto!
 )

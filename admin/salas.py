@@ -536,3 +536,4 @@ class SalasTab(QWidget):
             QMessageBox.warning(self, "Não excluída", f"Esta chave está vinculada a uma movimentação em aberto.\n\n{e}")
         finally:
             conn.close()
+

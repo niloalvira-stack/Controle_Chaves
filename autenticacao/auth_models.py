@@ -50,3 +50,4 @@ def obter_usuario(user_id):
         ativo = True
         return (user.id, user.nome, user.login, tipo_usuario, ativo)
     return None
+

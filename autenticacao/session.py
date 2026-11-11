@@ -174,3 +174,4 @@ def get_user_id() -> Optional[int]:
 
 def get_user_login() -> Optional[str]:
     return session_manager.get_user_login()
+

@@ -126,3 +126,4 @@ class BaseRelatorioTab(QWidget):
             ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ]))
         return tabela
+

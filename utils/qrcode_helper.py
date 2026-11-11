@@ -72,3 +72,4 @@ def ler_qrcode_frame_cv2(frame_cv2):
     frame_rgb = cv2.cvtColor(frame_cv2, cv2.COLOR_BGR2RGB)
     img_pil = Image.fromarray(frame_rgb)
     return decodificar_imagem_qr(img_pil)
+

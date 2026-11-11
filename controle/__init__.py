@@ -26,3 +26,4 @@ def __init__(self, dash_main_ref=None):
     self.init_ui()
 
     # Restante continua igual...
+

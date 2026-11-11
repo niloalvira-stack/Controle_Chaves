@@ -7,3 +7,5 @@ def email_valido(email: str) -> bool:
         return False
     email = email.strip()
     return bool(EMAIL_REGEX.match(email))
+
+

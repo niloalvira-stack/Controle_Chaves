@@ -194,3 +194,4 @@ class RelatorioPendenciasTab(QWidget):
         ]))
         doc.build([Paragraph("Relatório de Pendências", est["Title"]), Spacer(1,10), tab])
         QMessageBox.information(self, "OK", "PDF salvo!")
+

@@ -51,3 +51,4 @@ def aplicar_estilo_botao_padrao(
 
     if fixa_altura_35:
         botao.setFixedHeight(35)
+

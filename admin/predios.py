@@ -352,3 +352,4 @@ class PrediosTab(QWidget):
             self._show_success("Prédios exportados para PDF com sucesso.")
         except Exception as e:
             QMessageBox.critical(self, "Erro", f"Erro ao exportar PDF:\n{str(e)}")
+

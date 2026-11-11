@@ -12,3 +12,4 @@ with open(caminho, "w", encoding="utf-8") as f:
     f.write(conteudo_corrigido)
 
 print("✅ Arquivo corrigido! Tabs convertidos para 4 espaços.")
+

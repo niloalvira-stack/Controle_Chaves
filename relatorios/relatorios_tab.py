@@ -37,3 +37,4 @@ class RelatoriosTab(QWidget):
         widget = self.tabs.widget(index)
         if widget and hasattr(widget, "carregar_inicial"):
             widget.carregar_inicial()
+

@@ -258,3 +258,4 @@ class LoginWindow(QDialog):
                 f"Ocorreu um erro interno ao tentar efetuar o login.\n\n{type(e).__name__}: {e}\n\nVeja o terminal para o traceback completo."
             )
             raise
+

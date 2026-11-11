@@ -11,3 +11,5 @@ def get_db_connection():
     Retorna conexão com o PostgreSQL usando os dados do config.ini.
     """
     return psycopg.connect(**_DB_CONFIG)
+
+

@@ -25,3 +25,4 @@ def aplicar_cor_status_item_generico(item, status, data_retirada=None, data_devo
     else:
         item.setBackground(QBrush(QColor("#f8f9fa")))
         item.setForeground(QBrush(QColor("#212529")))
+

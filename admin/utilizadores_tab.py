@@ -530,3 +530,4 @@ class UtilizadoresTab(QWidget):
                 self.movimentacoes_tab.load_utilizadores_combo()
             except Exception as e:
                 logger.warning(f"Falha ao atualizar combo: {e}")
+

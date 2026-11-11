@@ -245,3 +245,5 @@ class RelatoriosGeralTab(QWidget):
                 QMessageBox.information(self, "Exportar PDF", "Exportação concluída.")
         except Exception as e:
             QMessageBox.critical(self, "Erro", f"Erro ao exportar PDF:\n{e}")
+
+

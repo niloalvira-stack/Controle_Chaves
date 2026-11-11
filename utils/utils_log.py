@@ -225,3 +225,4 @@ def get_logger(name: str | None = None) -> logging.Logger:
 get_app_logger()
 get_audit_logger()
 registrar_inicio_sistema()
+

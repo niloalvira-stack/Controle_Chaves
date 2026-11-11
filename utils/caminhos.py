@@ -9,3 +9,4 @@ def caminho_recurso(relativo: str) -> str:
         # Sobe 1 nível pois esse arquivo está dentro de utils/
         base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base, relativo)
+

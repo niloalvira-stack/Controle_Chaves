@@ -75,3 +75,4 @@ def salvar_modo_email(modo):
     except Exception as e:
         print(f"⚠️ Erro ao salvar modo de envio: {e}")
         return False
+

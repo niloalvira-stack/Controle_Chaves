@@ -446,3 +446,4 @@ class AnexosTab(QWidget):
             self._show_success("Anexos exportados para PDF com sucesso!")
         except Exception as e:
             QMessageBox.critical(self, "Erro", f"Erro ao exportar PDF:\n{str(e)}")
+

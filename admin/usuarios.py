@@ -506,3 +506,4 @@ class UsuariosTab(QWidget):
         except Exception as e:
             logger.exception("Erro ao exportar PDF")
             self._show_error(f"Erro ao exportar PDF: {e}")
+

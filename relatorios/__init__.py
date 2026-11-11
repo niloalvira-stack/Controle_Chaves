@@ -2,3 +2,4 @@
 from .relatorios_tab import RelatoriosTab
 
 __all__ = ["RelatoriosTab"]
+

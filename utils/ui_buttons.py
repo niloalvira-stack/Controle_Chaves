@@ -34,3 +34,4 @@ def criar_botao_padrao(texto, role="primary", altura=35, largura_min=100, slot=N
         btn.clicked.connect(slot)
 
     return btn
+

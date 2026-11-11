@@ -320,3 +320,4 @@ class RelatorioPorPeriodoTab(BaseRelatorioTab):
                 QMessageBox.information(self, "Sucesso", "Exportação PDF concluída.")
         except Exception as e:
             QMessageBox.critical(self, "Erro", f"Erro ao exportar PDF:\n{e}")
+

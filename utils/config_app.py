@@ -128,3 +128,4 @@ def set_email_modo_envio(novo_modo: str):
 
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:
         config.write(f)
+

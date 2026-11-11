@@ -42,6 +42,43 @@ ALERTA_HORAS = 12
 # FUNÇÕES AUXILIARES
 # ============================================================
 
+def listar_pendencias_atraso(horas_limite=ALERTA_HORAS):
+    """Retorna lista de movimentações em atraso para exibição no envio manual"""
+    conn = get_db_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT m.id, m.chave, m.usuario, m.email, m.data_retirada, m.alerta_enviado
+            FROM movimentacoes m
+            WHERE m.data_retorno IS NULL
+              AND EXTRACT(EPOCH FROM NOW() - m.data_retirada) / 3600 > %s
+            ORDER BY m.data_retirada ASC
+        """, (horas_limite,))
+
+        registros = cur.fetchall()
+        agora = datetime.now()
+        resultado = []
+
+        for mid, chave, usuario, email, dt_retirada, alerta_enviado in registros:
+            if not dt_retirada:
+                continue
+            horas_atraso = (agora - dt_retirada).total_seconds() / 3600
+            resultado.append({
+                "id": mid,
+                "chave": chave,
+                "usuario": usuario,
+                "email": email or "",
+                "horas_atraso": round(horas_atraso, 1),
+                "ja_enviado": bool(alerta_enviado)
+            })
+        return resultado
+    except Exception as e:
+        print(f"ERRO listar_pendencias_atraso: {e}")
+        return []
+    finally:
+        conn.close()
+
+
 def _esta_em_atraso(data_retirada, agora=None):
     agora = agora or datetime.now()
     retirada_dt = _parse_datetime(data_retirada)
@@ -217,6 +254,81 @@ def registrar_retirada(sala_id, chave_fisica_id, utilizador_id, email, motivo_em
         conn.close()
 
 
+def verificar_pendencias_e_enviar_emails(modo_manual=False, lista_selecionada=None):
+    conn = get_db_connection()
+    total_pendencias = 0
+    total_enviados = 0
+
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT m.id, m.chave, m.usuario, m.email, m.data_retirada, m.alerta_enviado
+            FROM movimentacoes m
+            WHERE m.data_retorno IS NULL
+              AND EXTRACT(EPOCH FROM NOW() - m.data_retirada) / 3600 > %s
+            ORDER BY m.data_retirada ASC
+        """, (ALERTA_HORAS,))
+
+        registros = cur.fetchall()
+        lista_pendencias = []
+        agora = datetime.now()
+
+        for mid, chave, usuario, email, dt_retirada, alerta_enviado in registros:
+            if not dt_retirada:
+                continue
+            horas_atraso = (agora - dt_retirada).total_seconds() / 3600
+            lista_pendencias.append({
+                "id": mid,
+                "chave": chave,
+                "usuario": usuario,
+                "email": email or "",
+                "horas_atraso": round(horas_atraso, 1),
+                "ja_enviado": bool(alerta_enviado),
+                "dt_retirada": dt_retirada
+            })
+
+        total_pendencias = len(lista_pendencias)
+
+        # ✅ Modo Manual — envia os SELECIONADOS que ainda não foram enviados
+        if modo_manual and lista_selecionada is not None:
+            print(f"📋 Lista recebida para envio: {lista_selecionada}")
+            for item in lista_pendencias:
+                mid = item["id"]
+                print(
+                    f"   Verificando ID {mid} — na lista? {mid in lista_selecionada} — já enviado? {item['ja_enviado']}")
+                if mid in lista_selecionada and not item["ja_enviado"]:
+                    if _enviar_e_atualizar(
+                            mid, item["chave"], item["usuario"],
+                            item["email"], item["dt_retirada"], cur, conn
+                    ):
+                        total_enviados += 1
+            conn.commit()
+            print(f"✅ Total: {total_pendencias} | Enviados agora: {total_enviados}")
+            return total_pendencias, total_enviados, lista_pendencias
+
+        # ✅ Modo Automático
+        from utils.config_app import get_email_modo_envio
+        modo_atual = get_email_modo_envio()
+        if modo_atual == "automatico":
+            for item in lista_pendencias:
+                if not item["ja_enviado"]:
+                    if _enviar_e_atualizar(
+                            item["id"], item["chave"], item["usuario"],
+                            item["email"], item["dt_retirada"], cur, conn
+                    ):
+                        total_enviados += 1
+            conn.commit()
+
+        return total_pendencias, total_enviados, lista_pendencias
+
+    except Exception as e:
+        conn.rollback()
+        log_acao("verificar_pendencias", "sistema", "-", "erro", f"Falha: {e}")
+        print(f"ERRO: {e}")
+        return 0, 0, []
+    finally:
+        conn.close()
+
 def registrar_devolucao(mov_id, sala_id=None):
     conn = get_db_connection()
     try:
@@ -270,60 +382,74 @@ def ha_chaves_em_atraso():
 
 
 def verificar_pendencias_e_enviar_emails(modo_manual=False, lista_selecionada=None):
+    """
+    modo_manual = True → envia APENAS os IDs em lista_selecionada
+    modo_manual = False → envia automatico conforme configuração
+    """
     conn = get_db_connection()
     total_pendencias = 0
     total_enviados = 0
-    lista_pendencias = []
+
     try:
         cur = conn.cursor()
         cur.execute("""
-            SELECT m.id, m.chave, m.usuario, u.email, m.data_retirada, m.alerta_enviado
+            SELECT m.id, m.chave, m.usuario, m.email, m.data_retirada, m.alerta_enviado
             FROM movimentacoes m
-            LEFT JOIN utilizadores u ON m.utilizador_id = u.id
-            WHERE m.status = 'indisponivel' AND m.data_retorno IS NULL
+            WHERE m.data_retorno IS NULL
+              AND m.data_retirada < NOW() - INTERVAL '24 hours'
             ORDER BY m.data_retirada ASC
         """)
-        linhas = cur.fetchall()
-        agora = datetime.now()
-        modo_banco = carregar_modo_email()
-        EMAIL_ENVIO_AUTOMATICO = (modo_banco == "automatico")
+        registros = cur.fetchall()
 
-        for mid, chave, usuario, email, dt_ret, aviso_enviado in linhas:
-            if not dt_ret:
+        lista_pendencias = []
+        agora = datetime.now()
+
+        for (mid, chave, usuario, email, dt_retirada, alerta_enviado) in registros:
+            if not dt_retirada:
                 continue
-            dt = _parse_datetime(dt_ret)
-            if not dt:
-                log_acao("verificar_pendencias", "sistema", chave, "erro", f"Data inválida mov={mid}")
-                continue
-            horas_atraso = (agora - dt).total_seconds() / 3600
-            if horas_atraso < ALERTA_HORAS:
-                continue
-            total_pendencias += 1
+            horas_atraso = (agora - dt_retirada).total_seconds() / 3600
+
             lista_pendencias.append({
                 "id": mid,
                 "chave": chave,
                 "usuario": usuario,
-                "email": email or "— Sem e-mail —",
-                "dt_retirada": dt,
+                "email": email or "",
                 "horas_atraso": round(horas_atraso, 1),
-                "ja_enviado": aviso_enviado
+                "ja_enviado": bool(alerta_enviado)
             })
-            if modo_manual:
-                if lista_selecionada and mid in lista_selecionada and not aviso_enviado:
-                    if _enviar_e_atualizar(mid, chave, usuario, email, dt, cur, conn):
+
+        total_pendencias = len(lista_pendencias)
+
+        # ✅ Modo Manual — envia SOMENTE os selecionados que ainda não foram enviados
+        if modo_manual and lista_selecionada:
+            for item in lista_pendencias:
+                mid = item["id"]
+                if mid in lista_selecionada and not item["ja_enviado"]:
+                    if _enviar_e_atualizar(mid, item["chave"], item["usuario"], item["email"], item["data_retirada"],
+                                           cur, conn):
                         total_enviados += 1
-                continue
-            if EMAIL_ENVIO_AUTOMATICO and not aviso_enviado:
-                if _enviar_e_atualizar(mid, chave, usuario, email, dt, cur, conn):
-                    total_enviados += 1
-        conn.commit()
+            conn.commit()
+            return total_pendencias, total_enviados, lista_pendencias
+
+        # ✅ Modo Automático
+        modo_atual = get_email_modo_envio()
+        if modo_atual == "automatico":
+            for item in lista_pendencias:
+                if not item["ja_enviado"]:
+                    if _enviar_e_atualizar(item["id"], item["chave"], item["usuario"], item["email"],
+                                           item["data_retirada"], cur, conn):
+                        total_enviados += 1
+            conn.commit()
+
+        return total_pendencias, total_enviados, lista_pendencias
+
     except Exception as e:
         conn.rollback()
-        log_acao("verificar_pendencias", "sistema", "-", "erro", f"Falha geral: {e}")
+        log_acao("verificar_pendencias", "sistema", "-", "erro", f"Falha: {e}")
+        print(f"ERRO: {e}")
+        return 0, 0, []
     finally:
         conn.close()
-    return total_pendencias, total_enviados, lista_pendencias
-
 
 def _enviar_e_atualizar(mid, chave, usuario, email, dt, cur, conn):
     if not email:
@@ -448,16 +574,22 @@ class TelaEnvioManualEmails(QDialog):
         if not self.selecionados:
             QMessageBox.information(self, "Aviso", "Selecione pelo menos um aviso para enviar.")
             return
-        total, enviados, _ = verificar_pendencias_e_enviar_emails(
-            modo_manual=True, lista_selecionada=self.selecionados
-        )
-        QMessageBox.information(self, "Concluído",
-                                f"✅ Processo finalizado!\n\n"
-                                f"Pendências encontradas: {total}\n"
-                                f"Avisos enviados agora: {enviados}"
-                                )
-        self.accept()
 
+        print(f"📧 IDs selecionados para envio: {self.selecionados}")
+
+        total, enviados, _ = verificar_pendencias_e_enviar_emails(
+            modo_manual=True,
+            lista_selecionada=self.selecionados
+        )
+
+        QMessageBox.information(
+            self,
+            "Concluído",
+            f"✅ Processo finalizado!\n\n"
+            f"Pendências encontradas: {total}\n"
+            f"Avisos enviados agora: {enviados}"
+        )
+        self.accept()
 
 class FiltroMovimentacaoDialog(QDialog):
     def __init__(self, parent=None):
@@ -677,12 +809,38 @@ class MovimentacoesTab(QWidget):
 
     def acao_verificar_pendencias(self):
         modo_atual = carregar_modo_email()
+
         if modo_atual == "automatico":
-            verificar_pendencias_e_enviar_emails()
-            QMessageBox.information(self, "✅ Verificação Concluída",
-                                    "Verificação concluída.\nOs e-mails foram enviados automaticamente.")
+            total, enviados, _ = verificar_pendencias_e_enviar_emails(modo_manual=False)
+
+            if total == 0:
+                QMessageBox.information(self, "✅ Nenhuma Pendência",
+                                        "Não há chaves em atraso para notificar.")
+            elif enviados > 0:
+                QMessageBox.information(
+                    self,
+                    "✅ Verificação Concluída",
+                    f"Pendências encontradas: {total}\nE-mails enviados agora: {enviados}"
+                )
+            else:
+                QMessageBox.information(
+                    self,
+                    "✅ Verificação Concluída",
+                    f"Pendências encontradas: {total}\nTodos os avisos já haviam sido enviados."
+                )
+            self.carregar_movimentacoes()
         else:
-            self.abrir_janela_envio_manual()
+            lista_pendencias = listar_pendencias_atraso()
+
+            if not lista_pendencias:
+                QMessageBox.information(self, "✅ Nenhuma Pendência",
+                                        "Não há chaves em atraso para notificar.")
+                return
+
+            dlg = TelaEnvioManualEmails(lista_pendencias, self)
+            dlg.exec()
+            self.carregar_movimentacoes()
+            self._atualizar_contagem_pendencias()
 
     def abrir_janela_envio_manual(self):
         total, enviados, lista_pendencias = verificar_pendencias_e_enviar_emails(modo_manual=True)
@@ -1220,12 +1378,35 @@ class MovimentacoesTab(QWidget):
         if not sel:
             QMessageBox.warning(self, "Aviso", "Selecione uma movimentação.")
             return
-        # Pega o ID real do banco
+
         linha = sel[0].row()
-        # Precisamos do ID que está no banco — ajustar conforme índice real
-        # Aqui assumimos que a consulta retorna ID como primeiro campo
-        mov_id = listar_movimentacoes()[linha][0]
+
+        # Pega os dados da linha selecionada
+        chave_nome = self.table.item(linha, 0).text() if self.table.item(linha, 0) else ""
+        data_ret = self.table.item(linha, 5).text() if self.table.item(linha, 5) else ""
+
         try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+
+            # ✅ Busca correta: chave + data_retirada + status='indisponivel'
+            cur.execute("""
+                SELECT id FROM movimentacoes 
+                WHERE chave = %s 
+                  AND status = 'indisponivel'
+                  AND data_retorno IS NULL
+                ORDER BY data_retirada DESC LIMIT 1
+            """, (chave_nome,))
+
+            resultado = cur.fetchone()
+            cur.close()
+            conn.close()
+
+            if not resultado:
+                QMessageBox.warning(self, "Aviso", "Movimentação não encontrada ou já devolvida.")
+                return
+
+            mov_id = resultado[0]
             registrar_devolucao(mov_id)
             QMessageBox.information(self, "✅ Sucesso", "Devolução registrada!")
             self.carregar_movimentacoes()
@@ -1295,3 +1476,4 @@ class MovimentacoesTab(QWidget):
             QMessageBox.information(self, "✅ Exportado", f"PDF salvo com sucesso!\n\n{caminho}")
         except Exception as e:
             QMessageBox.critical(self, "Erro", f"Falha ao gerar PDF:\n{str(e)}")
+

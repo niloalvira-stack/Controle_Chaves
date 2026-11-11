@@ -258,3 +258,4 @@ class SelecionarSalaDialog(QDialog):
         self.sala_id_selecionada = self.table.item(linha, 0).data(Qt.ItemDataRole.UserRole)
         self.sala_display_selecionada = montar_display_sala_por_id(self.sala_id_selecionada)
         self.accept()
+

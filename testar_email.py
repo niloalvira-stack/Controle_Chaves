@@ -10,3 +10,4 @@ try:
     print("✅ E-mail enviado com sucesso!")
 except Exception as erro:
     print(f"❌ Erro: {erro}")
+

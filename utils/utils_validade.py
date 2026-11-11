@@ -26,3 +26,5 @@ def verificar_expirados():
         )
 
     return len(expirados)
+
+

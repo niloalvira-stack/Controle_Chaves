@@ -69,3 +69,4 @@ def gerar_etiqueta_unica(caminho_arquivo, chave):
 
     doc.build(elementos)
     return caminho_arquivo
+

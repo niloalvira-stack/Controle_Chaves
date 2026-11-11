@@ -98,3 +98,4 @@ def verify_password(stored_hash, password):
     except Exception as e:
         print(f"Erro ao verificar senha: {e}")
         return False
+

@@ -25,3 +25,4 @@ class QueryThread(QThread):
         finally:
             if conn:
                 conn.close()
+

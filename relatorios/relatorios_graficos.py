@@ -104,3 +104,4 @@ class RelatorioGraficosTab(BaseRelatorioTab):
     def _on_error(self, msg):
         QMessageBox.critical(self, "Erro", f"Erro ao carregar gráficos:\n{msg}")
         self._render_empty_chart()
+

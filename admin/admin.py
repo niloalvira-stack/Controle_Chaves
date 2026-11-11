@@ -27,3 +27,5 @@ class AdminTab(QWidget):
         self.tabs.addTab(self.salas_tab, "Salas")
         self.tabs.addTab(self.predios_tab, "Prédios")
         self.tabs.addTab(self.anexos_tab, "Anexos")
+
+

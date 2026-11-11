@@ -158,3 +158,4 @@ class LogViewerTab(QWidget):
         except Exception:
             logger.exception("Erro ao exportar log: tipo=%s destino=%s", tipo, caminho)
             QMessageBox.critical(self, "Erro", f"Erro ao exportar logs de '{tipo}'.")
+

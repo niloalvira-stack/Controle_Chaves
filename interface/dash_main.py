@@ -269,3 +269,4 @@ class DashMain(QMainWindow):
             if hasattr(self, nome_timer):
                 getattr(self, nome_timer).stop()
         super().closeEvent(event)
+

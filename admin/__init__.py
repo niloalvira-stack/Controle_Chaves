@@ -6,3 +6,4 @@ __all__ = [
 ]
 
 
+from .saude_sistema_tab import SaudeSistemaTab

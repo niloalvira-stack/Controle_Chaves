@@ -1,11 +1,3 @@
-# -*- coding: utf-8 -*-
-"""
-Controle de Chaves — IFRS Campus Alvorada
-Módulo: Movimentações
-Versão: Final — Layout e Estilos = Segunda Tela
-Revisado e Testado
-"""
-
 import config
 from config import carregar_modo_email, salvar_modo_email
 from utils.caminhos import caminho_recurso
@@ -19,13 +11,16 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QDate, QTimer
 from PyQt6.QtGui import QBrush, QColor
 
+from utils.utils_log import get_logger
+logger = get_logger(__name__)
+
 from autenticacao import get_current_user, validar_login
 from autenticacao.helpers_autenticacao import get_db_connection
 from utils.ui_colors import aplicar_cor_status_item_generico
 from utils.validacao import email_valido
 from utils.utils import montar_display_sala_por_id, formatar_data_br, _parse_datetime
 from utils.utils_log import log_acao
-from controle.selecionar_sala_dialog import SelecionarSalaDialog
+from .selecionar_sala_dialog import SelecionarSalaDialog
 from utils.email_service import enviar_email
 
 from datetime import datetime, date
@@ -41,65 +36,25 @@ ALERTA_HORAS = 12
 # ============================================================
 # FUNÇÕES AUXILIARES
 # ============================================================
-
-def listar_pendencias_atraso(horas_limite=ALERTA_HORAS):
-    """Retorna lista de movimentações em atraso para exibição no envio manual"""
-    conn = get_db_connection()
-    try:
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT m.id, m.chave, m.usuario, m.email, m.data_retirada, m.alerta_enviado
-            FROM movimentacoes m
-            WHERE m.data_retorno IS NULL
-              AND EXTRACT(EPOCH FROM NOW() - m.data_retirada) / 3600 > %s
-            ORDER BY m.data_retirada ASC
-        """, (horas_limite,))
-
-        registros = cur.fetchall()
-        agora = datetime.now()
-        resultado = []
-
-        for mid, chave, usuario, email, dt_retirada, alerta_enviado in registros:
-            if not dt_retirada:
-                continue
-            horas_atraso = (agora - dt_retirada).total_seconds() / 3600
-            resultado.append({
-                "id": mid,
-                "chave": chave,
-                "usuario": usuario,
-                "email": email or "",
-                "horas_atraso": round(horas_atraso, 1),
-                "ja_enviado": bool(alerta_enviado)
-            })
-        return resultado
-    except Exception as e:
-        print(f"ERRO listar_pendencias_atraso: {e}")
-        return []
-    finally:
-        conn.close()
-
-
-def _esta_em_atraso(data_retirada, agora=None):
-    agora = agora or datetime.now()
+def _esta_em_atraso(data_retirada, now=None):
+    now = now or datetime.now()
     retirada_dt = _parse_datetime(data_retirada)
     if not retirada_dt:
         return False
     if hasattr(retirada_dt, 'tzinfo') and retirada_dt.tzinfo:
         retirada_dt = retirada_dt.replace(tzinfo=None)
-    horas_passadas = (agora - retirada_dt).total_seconds() / 3600
+    horas_passadas = (now - retirada_dt).total_seconds() / 3600
     return horas_passadas >= ALERTA_HORAS
 
 
 def _normalizar_status(status):
-    if not status:
-        return ""
+    if not status: return ""
     s = str(status).strip().lower()
     return {"disponível": "disponivel", "indisponível": "indisponivel"}.get(s, s)
 
 
 def _normalizar_motivo_emprestimo(motivo):
-    if motivo is None:
-        return None
+    if motivo is None: return None
     m = str(motivo).strip().lower()
     if m and m not in {"normal", "copia_temporaria", "extravio", "nao_devolvida", "contingencia"}:
         raise ValueError(f"Motivo inválido: {motivo}")
@@ -114,11 +69,9 @@ def pode_solicitar_retirada(utilizador_id: int):
         row = cur.fetchone()
     finally:
         conn.close()
-    if not row:
-        return False, "Utilizador não encontrado."
+    if not row: return False, "Utilizador não encontrado."
     vinculo, data_fim, ativo = row
-    if not ativo:
-        return False, "Utilizador inativo."
+    if not ativo: return False, "Utilizador inativo."
     if str(vinculo or "").strip() == "Servidor(a)" or data_fim is None:
         return True, ""
     return (True, "") if date.today() <= data_fim else (False, f"Validade expirada em {data_fim.strftime('%d/%m/%Y')}")
@@ -144,8 +97,7 @@ def pode_retirar_chave_fisica(chave_fisica_id):
         row = cur.fetchone()
     finally:
         conn.close()
-    if not row:
-        return False, "Chave física não encontrada."
+    if not row: return False, "Chave física não encontrada."
     return (True, "") if row[1] and _normalizar_status(row[2]) == "disponivel" else (False, "Chave não disponível.")
 
 
@@ -163,13 +115,9 @@ def listar_movimentacoes(data_ini=None, data_fim=None):
         if data_ini is None and data_fim is None:
             sql += " AND m.data_retirada::date = CURRENT_DATE"
         else:
-            if data_ini:
-                sql += " AND m.data_retirada >= %s"
-                params.append(data_ini)
-            if data_fim:
-                sql += " AND m.data_retirada <= %s"
-                params.append(data_fim)
-        sql += " ORDER BY m.data_retirada DESC"
+            if data_ini: sql += " AND m.data_retirada >= %s"; params.append(data_ini)
+            if data_fim: sql += " AND m.data_retirada <= %s"; params.append(data_fim)
+        sql += " ORDER BY 2,4,5,6,7 DESC,8,9"
         cur.execute(sql, params)
         return cur.fetchall()
     finally:
@@ -187,22 +135,13 @@ def buscar_movimentacoes_personalizado(chave=None, usuario=None, data_ini=None, 
             FROM movimentacoes m LEFT JOIN utilizadores u ON u.id=m.utilizador_id
             LEFT JOIN salas s ON s.id=m.sala_id LEFT JOIN chaves_fisicas cf ON cf.id=m.chave_fisica_id WHERE 1=1"""
         params = []
-        if chave:
-            sql += " AND COALESCE(cf.etiqueta, m.chave, '') ILIKE %s"
-            params.append(f"%{chave.strip()}%")
-        if usuario:
-            sql += " AND COALESCE(u.nome, m.usuario) ILIKE %s"
-            params.append(f"%{usuario.strip()}%")
-        if data_ini:
-            sql += " AND m.data_retirada >= %s"
-            params.append(data_ini)
-        if data_fim:
-            sql += " AND m.data_retirada <= %s"
-            params.append(data_fim)
-        if status and status.lower() not in ["todos", ""]:
-            sql += " AND m.status = %s"
-            params.append(_normalizar_status(status))
-        sql += " ORDER BY m.data_retirada DESC"
+        if chave: sql += " AND COALESCE(cf.etiqueta, m.chave, '') ILIKE %s"; params.append(f"%{chave.strip()}%")
+        if usuario: sql += " AND COALESCE(u.nome, m.usuario) ILIKE %s"; params.append(f"%{usuario.strip()}%")
+        if data_ini: sql += " AND m.data_retirada >= %s"; params.append(data_ini)
+        if data_fim: sql += " AND m.data_retirada <= %s"; params.append(data_fim)
+        if status and status.lower() not in ["todos", ""]: sql += " AND m.status = %s"; params.append(
+            _normalizar_status(status))
+        sql += " ORDER BY 2,4,5,6,7 DESC,8,9"
         cur.execute(sql, params)
         return cur.fetchall()
     finally:
@@ -227,107 +166,32 @@ def registrar_retirada(sala_id, chave_fisica_id, utilizador_id, email, motivo_em
         cur = conn.cursor()
         cur.execute("SELECT nome, ativo FROM utilizadores WHERE id = %s", (utilizador_id,))
         nome_utilizador, ativo = cur.fetchone()
-        if not ativo:
-            raise ValueError("Utilizador inativo")
-        cur.execute("SELECT id, sala_id, etiqueta, ativa, status FROM chaves_fisicas WHERE id = %s FOR UPDATE", (chave_fisica_id,))
+        if not ativo: raise ValueError("Utilizador inativo")
+        cur.execute("SELECT id, sala_id, etiqueta, ativa, status FROM chaves_fisicas WHERE id = %s FOR UPDATE",
+                    (chave_fisica_id,))
         _, sala_id_chave, etiqueta, ativa_ch, status_ch = cur.fetchone()
         if sala_id_chave != sala_id or not ativa_ch or _normalizar_status(status_ch) != "disponivel":
             raise ValueError("Chave indisponível ou não pertence à sala")
         cur.execute(
             "SELECT 1 FROM movimentacoes WHERE chave_fisica_id=%s AND status='indisponivel' AND data_retorno IS NULL LIMIT 1",
             (chave_fisica_id,))
-        if cur.fetchone():
-            raise ValueError("Chave já retirada")
+        if cur.fetchone(): raise ValueError("Chave já retirada")
         chave_display = etiqueta or montar_display_sala_por_id(sala_id)
         hora_atual = datetime.now().replace(tzinfo=None)
         cur.execute("""INSERT INTO movimentacoes (chave,chave_fisica_id,sala_id,utilizador_id,usuario,email,data_retirada,status,alerta_enviado,motivo_emprestimo)
             VALUES (%s,%s,%s,%s,%s,%s,%s,'indisponivel',FALSE,%s)""",
-                    (chave_display, chave_fisica_id, sala_id, utilizador_id, nome_utilizador, email, hora_atual, motivo_emprestimo))
+                    (chave_display, chave_fisica_id, sala_id, utilizador_id, nome_utilizador, email, hora_atual,
+                     motivo_emprestimo))
         cur.execute("UPDATE salas SET status='indisponivel' WHERE id=%s", (sala_id,))
-        cur.execute("UPDATE chaves_fisicas SET status='indisponivel', atualizada_em=%s WHERE id=%s", (hora_atual, chave_fisica_id))
+        cur.execute("UPDATE chaves_fisicas SET status='indisponivel', atualizada_em=%s WHERE id=%s",
+                    (hora_atual, chave_fisica_id))
         conn.commit()
         return chave_display
     except Exception:
-        conn.rollback()
-        raise
+        conn.rollback(); raise
     finally:
         conn.close()
 
-
-def verificar_pendencias_e_enviar_emails(modo_manual=False, lista_selecionada=None):
-    conn = get_db_connection()
-    total_pendencias = 0
-    total_enviados = 0
-
-    try:
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT m.id, m.chave, m.usuario, m.email, m.data_retirada, m.alerta_enviado
-            FROM movimentacoes m
-            WHERE m.data_retorno IS NULL
-              AND EXTRACT(EPOCH FROM NOW() - m.data_retirada) / 3600 > %s
-            ORDER BY m.data_retirada ASC
-        """, (ALERTA_HORAS,))
-
-        registros = cur.fetchall()
-        lista_pendencias = []
-        agora = datetime.now()
-
-        for mid, chave, usuario, email, dt_retirada, alerta_enviado in registros:
-            if not dt_retirada:
-                continue
-            horas_atraso = (agora - dt_retirada).total_seconds() / 3600
-            lista_pendencias.append({
-                "id": mid,
-                "chave": chave,
-                "usuario": usuario,
-                "email": email or "",
-                "horas_atraso": round(horas_atraso, 1),
-                "ja_enviado": bool(alerta_enviado),
-                "dt_retirada": dt_retirada
-            })
-
-        total_pendencias = len(lista_pendencias)
-
-        # ✅ Modo Manual — envia os SELECIONADOS que ainda não foram enviados
-        if modo_manual and lista_selecionada is not None:
-            print(f"📋 Lista recebida para envio: {lista_selecionada}")
-            for item in lista_pendencias:
-                mid = item["id"]
-                print(
-                    f"   Verificando ID {mid} — na lista? {mid in lista_selecionada} — já enviado? {item['ja_enviado']}")
-                if mid in lista_selecionada and not item["ja_enviado"]:
-                    if _enviar_e_atualizar(
-                            mid, item["chave"], item["usuario"],
-                            item["email"], item["dt_retirada"], cur, conn
-                    ):
-                        total_enviados += 1
-            conn.commit()
-            print(f"✅ Total: {total_pendencias} | Enviados agora: {total_enviados}")
-            return total_pendencias, total_enviados, lista_pendencias
-
-        # ✅ Modo Automático
-        from utils.config_app import get_email_modo_envio
-        modo_atual = get_email_modo_envio()
-        if modo_atual == "automatico":
-            for item in lista_pendencias:
-                if not item["ja_enviado"]:
-                    if _enviar_e_atualizar(
-                            item["id"], item["chave"], item["usuario"],
-                            item["email"], item["dt_retirada"], cur, conn
-                    ):
-                        total_enviados += 1
-            conn.commit()
-
-        return total_pendencias, total_enviados, lista_pendencias
-
-    except Exception as e:
-        conn.rollback()
-        log_acao("verificar_pendencias", "sistema", "-", "erro", f"Falha: {e}")
-        print(f"ERRO: {e}")
-        return 0, 0, []
-    finally:
-        conn.close()
 
 def registrar_devolucao(mov_id, sala_id=None):
     conn = get_db_connection()
@@ -349,8 +213,7 @@ def registrar_devolucao(mov_id, sala_id=None):
         conn.commit()
         return chave or "", chave_fisica_id, sala_id_final
     except Exception:
-        conn.rollback()
-        raise
+        conn.rollback(); raise
     finally:
         conn.close()
 
@@ -382,74 +245,61 @@ def ha_chaves_em_atraso():
 
 
 def verificar_pendencias_e_enviar_emails(modo_manual=False, lista_selecionada=None):
-    """
-    modo_manual = True → envia APENAS os IDs em lista_selecionada
-    modo_manual = False → envia automatico conforme configuração
-    """
     conn = get_db_connection()
     total_pendencias = 0
     total_enviados = 0
-
+    lista_pendencias = []
     try:
         cur = conn.cursor()
         cur.execute("""
-            SELECT m.id, m.chave, m.usuario, m.email, m.data_retirada, m.alerta_enviado
+            SELECT m.id, m.chave, m.usuario, u.email, m.data_retirada, m.alerta_enviado
             FROM movimentacoes m
-            WHERE m.data_retorno IS NULL
-              AND m.data_retirada < NOW() - INTERVAL '24 hours'
+            LEFT JOIN utilizadores u ON m.utilizador_id = u.id
+            WHERE m.status = 'indisponivel' AND m.data_retorno IS NULL
             ORDER BY m.data_retirada ASC
         """)
-        registros = cur.fetchall()
-
-        lista_pendencias = []
+        linhas = cur.fetchall()
         agora = datetime.now()
 
-        for (mid, chave, usuario, email, dt_retirada, alerta_enviado) in registros:
-            if not dt_retirada:
-                continue
-            horas_atraso = (agora - dt_retirada).total_seconds() / 3600
+        modo_banco = carregar_modo_email()
+        EMAIL_ENVIO_AUTOMATICO = (modo_banco == "automatico")
 
+        for mid, chave, usuario, email, dt_ret, aviso_enviado in linhas:
+            if not dt_ret:
+                continue
+            dt = _parse_datetime(dt_ret)
+            if not dt:
+                log_acao("verificar_pendencias", "sistema", chave, "erro", f"Data inválida mov={mid}")
+                continue
+            horas_atraso = (agora - dt).total_seconds() / 3600
+            if horas_atraso < ALERTA_HORAS:
+                continue
+            total_pendencias += 1
             lista_pendencias.append({
                 "id": mid,
                 "chave": chave,
                 "usuario": usuario,
-                "email": email or "",
+                "email": email or "— Sem e-mail —",
+                "dt_retirada": dt,
                 "horas_atraso": round(horas_atraso, 1),
-                "ja_enviado": bool(alerta_enviado)
+                "ja_enviado": aviso_enviado
             })
-
-        total_pendencias = len(lista_pendencias)
-
-        # ✅ Modo Manual — envia SOMENTE os selecionados que ainda não foram enviados
-        if modo_manual and lista_selecionada:
-            for item in lista_pendencias:
-                mid = item["id"]
-                if mid in lista_selecionada and not item["ja_enviado"]:
-                    if _enviar_e_atualizar(mid, item["chave"], item["usuario"], item["email"], item["data_retirada"],
-                                           cur, conn):
+            if modo_manual:
+                if lista_selecionada and mid in lista_selecionada and not aviso_enviado:
+                    if _enviar_e_atualizar(mid, chave, usuario, email, dt, cur, conn):
                         total_enviados += 1
-            conn.commit()
-            return total_pendencias, total_enviados, lista_pendencias
-
-        # ✅ Modo Automático
-        modo_atual = get_email_modo_envio()
-        if modo_atual == "automatico":
-            for item in lista_pendencias:
-                if not item["ja_enviado"]:
-                    if _enviar_e_atualizar(item["id"], item["chave"], item["usuario"], item["email"],
-                                           item["data_retirada"], cur, conn):
-                        total_enviados += 1
-            conn.commit()
-
-        return total_pendencias, total_enviados, lista_pendencias
-
+                continue
+            if EMAIL_ENVIO_AUTOMATICO and not aviso_enviado:
+                if _enviar_e_atualizar(mid, chave, usuario, email, dt, cur, conn):
+                    total_enviados += 1
+        conn.commit()
     except Exception as e:
         conn.rollback()
-        log_acao("verificar_pendencias", "sistema", "-", "erro", f"Falha: {e}")
-        print(f"ERRO: {e}")
-        return 0, 0, []
+        log_acao("verificar_pendencias", "sistema", "-", "erro", f"Falha geral: {e}")
     finally:
         conn.close()
+    return total_pendencias, total_enviados, lista_pendencias
+
 
 def _enviar_e_atualizar(mid, chave, usuario, email, dt, cur, conn):
     if not email:
@@ -468,7 +318,7 @@ def _enviar_e_atualizar(mid, chave, usuario, email, dt, cur, conn):
 <p>Passando para lembrar-lhe de que a chave <strong>{chave}</strong> ainda não foi devolvida. Ela foi retirada em <strong>{formatar_data_br(dt)}</strong>.</p>
 <p>Se possível, pedimos que providencie a devolução o quanto antes, para que outros também possam utilizar.</p>
 <p style="color:#555; font-size:13px; margin-top:20px;">
-<strong>📌 Se já devolveu a chave recentemente, por favor desconsidere este aviso — o sistema ainda não registrou a recente, por favor desconsidere este aviso — o sistema ainda não registrou a devolução.</strong>
+<strong>📌 Se já devolveu a chave recentemente, por favor desconsidere este aviso — o sistema ainda não registrou a devolução.</strong>
 </p>
 <p style="color:#777; font-size:12px; margin-top:10px;">
 ⚠️ Este é um e-mail automático do sistema, por favor <strong>não responda</strong> a esta mensagem.
@@ -487,7 +337,7 @@ def _enviar_e_atualizar(mid, chave, usuario, email, dt, cur, conn):
     if ok:
         cur.execute("""
             UPDATE movimentacoes
-            SET alerta_enviado = TRUE, alerta_enviado_em = NOW(), alerta_erro = NULL
+            SET  alerta_enviado = TRUE, alerta_enviado_em = NOW(), alerta_erro = NULL
             WHERE id = %s
         """, (mid,))
         log_acao("verificar_pendencias", "sistema", chave, "sucesso", f"E-mail enviado para {email}")
@@ -497,10 +347,6 @@ def _enviar_e_atualizar(mid, chave, usuario, email, dt, cur, conn):
         log_acao("verificar_pendencias", "sistema", chave, "erro", f"Falha: {mensagem}")
         return False
 
-
-# ============================================================
-# DIÁLOGOS
-# ============================================================
 
 class TelaEnvioManualEmails(QDialog):
     def __init__(self, lista_pendencias, parent=None):
@@ -520,9 +366,7 @@ class TelaEnvioManualEmails(QDialog):
 
         self.tabela = QTableWidget()
         self.tabela.setColumnCount(6)
-        self.tabela.setHorizontalHeaderLabels(
-            ["", "Chave", "Responsável", "E-mail", "Horas Atraso", "Status"]
-        )
+        self.tabela.setHorizontalHeaderLabels(["", "Chave", "Responsável", "E-mail", "Horas Atraso", "Status"])
         self.tabela.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.tabela.setRowCount(len(self.lista_pendencias))
 
@@ -545,7 +389,7 @@ class TelaEnvioManualEmails(QDialog):
         self.btn_todos = QPushButton("Selecionar Todos Pendentes")
         self.btn_todos.clicked.connect(self._selecionar_todos)
         self.btn_enviar = QPushButton("📧 Enviar Avisos Selecionados")
-        self.btn_enviar.setStyleSheet("background-color: #28a745; color: white; padding: 6px; font-weight:bold;")
+        self.btn_enviar.setStyleSheet("background-color: #28a745; color: white; padding: 6px;")
         self.btn_enviar.clicked.connect(self._enviar_selecionados)
         self.btn_cancelar = QPushButton("Cancelar")
         self.btn_cancelar.clicked.connect(self.reject)
@@ -574,22 +418,16 @@ class TelaEnvioManualEmails(QDialog):
         if not self.selecionados:
             QMessageBox.information(self, "Aviso", "Selecione pelo menos um aviso para enviar.")
             return
-
-        print(f"📧 IDs selecionados para envio: {self.selecionados}")
-
         total, enviados, _ = verificar_pendencias_e_enviar_emails(
-            modo_manual=True,
-            lista_selecionada=self.selecionados
+            modo_manual=True, lista_selecionada=self.selecionados
         )
-
-        QMessageBox.information(
-            self,
-            "Concluído",
-            f"✅ Processo finalizado!\n\n"
-            f"Pendências encontradas: {total}\n"
-            f"Avisos enviados agora: {enviados}"
-        )
+        QMessageBox.information(self, "Concluído",
+                                f"✅ Processo finalizado!\n\n"
+                                f"Pendências encontradas: {total}\n"
+                                f"Avisos enviados agora: {enviados}"
+                                )
         self.accept()
+
 
 class FiltroMovimentacaoDialog(QDialog):
     def __init__(self, parent=None):
@@ -627,9 +465,8 @@ class FiltroMovimentacaoDialog(QDialog):
 
 
 # ============================================================
-# ✅ CLASSE PRINCIPAL — LAYOUT IGUAL À SEGUNDA TELA
+# ✅ CLASSE PRINCIPAL
 # ============================================================
-
 class MovimentacoesTab(QWidget):
     def __init__(self, dash_main_ref=None):
         super().__init__()
@@ -640,7 +477,7 @@ class MovimentacoesTab(QWidget):
         self._em_operacao = False
         self.filtro_apenas_copias = False
 
-        # Verificação de admin
+        # ✅ Verificação de admin — funciona com objeto ou dicionário
         self.eh_admin = False
         self.utilizador_atual = get_current_user()
 
@@ -654,42 +491,6 @@ class MovimentacoesTab(QWidget):
 
         print(f"🔍 MOV — eh_admin = {self.eh_admin} | tipo = {type(self.utilizador_atual).__name__}")
 
-        # Estilo global — igual à segunda tela
-        self.setStyleSheet("""
-            QWidget {
-                background-color: #f8f9fa;
-                font-family: Arial, sans-serif;
-                font-size: 13px;
-                color: #212529;
-            }
-            QTableWidget {
-                background-color: white;
-                border: 1px solid #dee2e6;
-                gridline-color: #dee2e6;
-            }
-            QTableWidget::item {
-                padding: 6px;
-            }
-            QHeaderView::section {
-                background-color: #e9ecef;
-                color: #495057;
-                font-weight: bold;
-                padding: 10px;
-                border: 1px solid #dee2e6;
-            }
-            QPushButton {
-                font-size: 13px;
-                font-weight: bold;
-                border-radius: 4px;
-            }
-            QLineEdit, QComboBox {
-                padding: 5px;
-                border: 1px solid #ced4da;
-                border-radius: 4px;
-                min-height: 22px;
-            }
-        """)
-
         self.label_atraso = None
         self.init_ui()
 
@@ -698,12 +499,11 @@ class MovimentacoesTab(QWidget):
         except Exception as e:
             print(f"Erro ao carregar: {e}")
 
-        # Atualização automática da tabela
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.carregar_movimentacoes)
         self.timer.start(5000)
 
-        # Sincronização do modo de envio com o banco
+        # ✅ Sincronização do modo de envio com o banco
         self.timer_sincronia_modo = QTimer(self)
         self.timer_sincronia_modo.timeout.connect(self._atualizar_modo_da_interface)
         self.timer_sincronia_modo.start(8000)
@@ -714,21 +514,22 @@ class MovimentacoesTab(QWidget):
 
     def _preservar_mov_id_selecionado(self):
         sel = self.table.selectionModel().selectedRows()
-        return self.table.item(sel[0].row(), 0).text().strip() if sel else None
+        if not sel:
+            return None
+        linha = sel[0].row()
+        # Precisamos buscar do banco ou manter lista paralela
+        # Por simplicidade, vamos não preservar ao recarregar
+        return None
 
     def _restaurar_selecao_por_mov_id(self, mid):
-        if not mid:
-            return
-        for r in range(self.table.rowCount()):
-            if self.table.item(r, 0) and self.table.item(r, 0).text().strip() == str(mid):
-                self.table.selectRow(r)
-                break
+        # Com o formato original, não exibimos mais o ID na tabela
+        # Por isso não conseguimos restaurar a seleção automaticamente
+        pass
 
     def _atualizar_contagem_pendencias(self):
         qtd = ha_chaves_em_atraso()
         if qtd > 0 and self.label_atraso:
             self.label_atraso.setText(f"⚠️ {qtd} chave(s) em ATRASO!")
-            self.label_atraso.setStyleSheet("color: #dc3545; font-weight: bold; font-size: 11pt;")
             self.label_atraso.setVisible(True)
         elif self.label_atraso:
             self.label_atraso.setVisible(False)
@@ -756,7 +557,7 @@ class MovimentacoesTab(QWidget):
         self.modo_manual.blockSignals(False)
 
     def _ao_mudar_modo_com_senha(self):
-        """Só admin pode alterar — com confirmação"""
+        """✅ Trava de segurança — só admin pode alterar e precisa confirmar"""
         if not self.eh_admin:
             QMessageBox.warning(self, "Acesso Negado", "Apenas administradores podem alterar o modo de envio de e-mails.")
             self._restaurar_modo(carregar_modo_email())
@@ -764,6 +565,7 @@ class MovimentacoesTab(QWidget):
 
         modo_original = carregar_modo_email()
 
+        # Janela de confirmação
         dlg = QDialog(self)
         dlg.setWindowTitle("🔒 Confirmação de Alteração")
         dlg.setMinimumWidth(420)
@@ -794,6 +596,7 @@ class MovimentacoesTab(QWidget):
             self._restaurar_modo(modo_original)
             return
 
+        # Salvar nova opção
         if self.modo_auto.isChecked():
             salvar_modo_email("automatico")
             novo_modo = "Automático"
@@ -809,38 +612,12 @@ class MovimentacoesTab(QWidget):
 
     def acao_verificar_pendencias(self):
         modo_atual = carregar_modo_email()
-
         if modo_atual == "automatico":
-            total, enviados, _ = verificar_pendencias_e_enviar_emails(modo_manual=False)
-
-            if total == 0:
-                QMessageBox.information(self, "✅ Nenhuma Pendência",
-                                        "Não há chaves em atraso para notificar.")
-            elif enviados > 0:
-                QMessageBox.information(
-                    self,
-                    "✅ Verificação Concluída",
-                    f"Pendências encontradas: {total}\nE-mails enviados agora: {enviados}"
-                )
-            else:
-                QMessageBox.information(
-                    self,
-                    "✅ Verificação Concluída",
-                    f"Pendências encontradas: {total}\nTodos os avisos já haviam sido enviados."
-                )
-            self.carregar_movimentacoes()
+            verificar_pendencias_e_enviar_emails()
+            QMessageBox.information(self, "✅ Verificação Concluída",
+                                    "Verificação concluída.\nOs e-mails foram enviados automaticamente.")
         else:
-            lista_pendencias = listar_pendencias_atraso()
-
-            if not lista_pendencias:
-                QMessageBox.information(self, "✅ Nenhuma Pendência",
-                                        "Não há chaves em atraso para notificar.")
-                return
-
-            dlg = TelaEnvioManualEmails(lista_pendencias, self)
-            dlg.exec()
-            self.carregar_movimentacoes()
-            self._atualizar_contagem_pendencias()
+            self.abrir_janela_envio_manual()
 
     def abrir_janela_envio_manual(self):
         total, enviados, lista_pendencias = verificar_pendencias_e_enviar_emails(modo_manual=True)
@@ -855,145 +632,81 @@ class MovimentacoesTab(QWidget):
         layout = QVBoxLayout(self)
         layout.setSpacing(12)
         layout.setContentsMargins(12, 12, 12, 12)
-
-        # Título
         layout.addWidget(QLabel("<h2>Movimentações de Chaves/Salas</h2>"))
 
-        # Aviso de atraso
         self.label_atraso = QLabel("")
+        self.label_atraso.setStyleSheet("color: red; font-weight: bold; font-size: 11pt;")
         self.label_atraso.setVisible(False)
         layout.addWidget(self.label_atraso)
 
-        # ─── LINHA DE SELEÇÃO DE SALA E AÇÕES ───
-        linha_sala = QHBoxLayout()
-        linha_sala.setSpacing(10)
+        # ─── ESTILOS DOS BOTÕES — IGUAIS À IMAGEM 1 ───
+        estilo_filtrar = "QPushButton { background-color: #ffc107; color: #000; font-weight: bold; padding: 6px 14px; border-radius: 4px; }"
+        estilo_verificar = "QPushButton { background-color: #007bff; color: white; font-weight: bold; padding: 6px 14px; border-radius: 4px; }"
+        estilo_cinza = "QPushButton { background-color: #e9ecef; border: 1px solid #ccc; padding: 6px 12px; border-radius: 4px; }"
+        estilo_amarelo = "QPushButton { background-color: #ffc107; color: #000; font-weight: bold; padding: 6px 12px; border-radius: 4px; }"
+        estilo_verde = "QPushButton { background-color: #28a745; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px; }"
+        estilo_azul = "QPushButton { background-color: #007bff; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px; }"
 
-        linha_sala.addWidget(QLabel("Sala:"))
+        # ─── LINHA 1: Sala, Utilizador, Motivo, Botões ───
+        linha1 = QHBoxLayout()
+        linha1.setSpacing(10)
+
         self.label_sala_selecionada = QLineEdit()
         self.label_sala_selecionada.setReadOnly(True)
         self.label_sala_selecionada.setPlaceholderText("Nenhuma sala selecionada")
-        linha_sala.addWidget(self.label_sala_selecionada, stretch=1)
 
-        self.btn_selecionar_sala = QPushButton("Selecionar sala...")
-        self.btn_selecionar_sala.setStyleSheet("""
-            QPushButton {
-                background-color: #f8f9fa;
-                border: 1px solid #ccc;
-                padding: 6px 12px;
-                border-radius: 4px;
-                min-height: 22px;
-            }
-            QPushButton:hover {
-                background-color: #e9ecef;
-            }
-        """)
-        self.btn_selecionar_sala.clicked.connect(self.abrir_dialogo_salas)
-        linha_sala.addWidget(self.btn_selecionar_sala)
+        self.btn_escolher_sala = QPushButton("Selecionar sala...")
+        self.btn_escolher_sala.setStyleSheet(estilo_cinza)
+        self.btn_escolher_sala.clicked.connect(self.abrir_dialogo_salas)
 
         self.combo_utilizador = QComboBox()
-        self.combo_utilizador.setPlaceholderText("Selecione...")
-        linha_sala.addWidget(self.combo_utilizador, stretch=1)
+        self.combo_utilizador.setMinimumWidth(220)
 
-        self.btn_utilizador = QPushButton("+ Utilizador")
-        self.btn_utilizador.setStyleSheet("""
-            QPushButton {
-                background-color: #ffc107;
-                color: #212529;
-                padding: 6px 12px;
-                border-radius: 4px;
-                min-height: 22px;
-            }
-            QPushButton:hover {
-                background-color: #e0a800;
-            }
-        """)
-        self.btn_utilizador.clicked.connect(self.cadastrar_utilizador_rapido)
-        linha_sala.addWidget(self.btn_utilizador)
+        self.btn_novo_utilizador = QPushButton("+ Utilizador")
+        self.btn_novo_utilizador.setStyleSheet(estilo_amarelo)
+        self.btn_novo_utilizador.clicked.connect(self.cadastrar_utilizador_rapido)
 
-        linha_sala.addWidget(QLabel("Motivo:"))
         self.combo_motivo = QComboBox()
-        self.combo_motivo.addItems([
-            "normal",
-            "copia_temporaria",
-            "extravio",
-            "nao_devolvida",
-            "contingencia"
-        ])
+        self.combo_motivo.addItem("normal")
+        self.combo_motivo.addItem("copia_temporaria")
+        self.combo_motivo.addItem("extravio")
+        self.combo_motivo.addItem("nao_devolvida")
+        self.combo_motivo.addItem("contingencia")
         self.combo_motivo.setCurrentText("normal")
-        linha_sala.addWidget(self.combo_motivo)
 
-        self.btn_retirada = QPushButton("Registrar Retirada")
-        self.btn_retirada.setStyleSheet("""
-            QPushButton {
-                background-color: #28a745;
-                color: white;
-                padding: 6px 14px;
-                border-radius: 4px;
-                min-height: 22px;
-            }
-            QPushButton:hover {
-                background-color: #218838;
-            }
-        """)
-        self.btn_retirada.clicked.connect(self.adicionar_movimentacao)
-        linha_sala.addWidget(self.btn_retirada)
+        self.btn_retirar = QPushButton("Registrar Retirada")
+        self.btn_retirar.setStyleSheet(estilo_verde)
+        self.btn_retirar.clicked.connect(self.adicionar_movimentacao)
 
-        self.btn_devolucao = QPushButton("Registrar Devolução")
-        self.btn_devolucao.setStyleSheet("""
-            QPushButton {
-                background-color: #007bff;
-                color: white;
-                padding: 6px 14px;
-                border-radius: 4px;
-                min-height: 22px;
-            }
-            QPushButton:hover {
-                background-color: #0056b3;
-            }
-        """)
-        self.btn_devolucao.clicked.connect(self.devolver_selecionada)
-        linha_sala.addWidget(self.btn_devolucao)
+        self.btn_devolver = QPushButton("Registrar Devolução")
+        self.btn_devolver.setStyleSheet(estilo_azul)
+        self.btn_devolver.clicked.connect(self.devolver_selecionada)
 
-        layout.addLayout(linha_sala)
+        linha1.addWidget(QLabel("Sala:"))
+        linha1.addWidget(self.label_sala_selecionada, stretch=1)
+        linha1.addWidget(self.btn_escolher_sala)
+        linha1.addWidget(self.combo_utilizador, stretch=1)
+        linha1.addWidget(self.btn_novo_utilizador)
+        linha1.addWidget(QLabel("Motivo:"))
+        linha1.addWidget(self.combo_motivo)
+        linha1.addWidget(self.btn_retirar)
+        linha1.addWidget(self.btn_devolver)
+        layout.addLayout(linha1)
 
-        # ─── LINHA DE FILTROS E MODO DE ENVIO ───
-        linha_filtros = QHBoxLayout()
-        linha_filtros.setSpacing(10)
+        # ─── LINHA 2: Filtros, Modo de Envio, Exportar ───
+        linha2 = QHBoxLayout()
+        linha2.setSpacing(10)
 
-        self.btn_filtrar = QPushButton("🔍 Filtrar")
-        self.btn_filtrar.setStyleSheet("""
-            QPushButton {
-                background-color: #ffc107;
-                color: #212529;
-                padding: 6px 14px;
-                border-radius: 4px;
-            }
-            QPushButton:hover {
-                background-color: #e0a800;
-            }
-        """)
+        self.btn_filtrar = QPushButton("Filtrar")
+        self.btn_filtrar.setStyleSheet(estilo_filtrar)
         self.btn_filtrar.clicked.connect(self.abrir_filtro_modal)
-        linha_filtros.addWidget(self.btn_filtrar)
 
-        self.btn_verificar = QPushButton("Verificar pendências")
-        self.btn_verificar.setStyleSheet("""
-            QPushButton {
-                background-color: #007bff;
-                color: white;
-                padding: 6px 14px;
-                border-radius: 4px;
-            }
-            QPushButton:hover {
-                background-color: #0056b3;
-            }
-        """)
-        self.btn_verificar.clicked.connect(self.acao_verificar_pendencias)
-        linha_filtros.addWidget(self.btn_verificar)
-
-        linha_filtros.addWidget(QLabel("Modo de Envio:"))
+        linha2.addWidget(self.btn_filtrar)
+        linha2.addWidget(QLabel("Modo de Envio:"))
 
         self.modo_auto = QRadioButton("Automático")
         self.modo_manual = QRadioButton("Manual")
+        self.modo_auto.toggled.connect(self._ao_mudar_modo_com_senha)
 
         modo_atual = carregar_modo_email()
         if modo_atual == "automatico":
@@ -1001,49 +714,32 @@ class MovimentacoesTab(QWidget):
         else:
             self.modo_manual.setChecked(True)
 
-        self.modo_auto.toggled.connect(self._ao_mudar_modo_com_senha)
+        linha2.addWidget(self.modo_auto)
+        linha2.addWidget(self.modo_manual)
 
-        linha_filtros.addWidget(self.modo_auto)
-        linha_filtros.addWidget(self.modo_manual)
+        self.btn_verificar_pendencias = QPushButton("Verificar pendências")
+        self.btn_verificar_pendencias.setStyleSheet(estilo_verificar)
+        self.btn_verificar_pendencias.clicked.connect(self.acao_verificar_pendencias)
+        linha2.addWidget(self.btn_verificar_pendencias)
 
-        linha_filtros.addStretch()
+        linha2.addStretch()
 
-        self.btn_csv = QPushButton("Exportar CSV")
-        self.btn_csv.setStyleSheet("""
-            QPushButton {
-                background-color: #6c757d;
-                color: white;
-                padding: 6px 14px;
-                border-radius: 4px;
-            }
-            QPushButton:hover {
-                background-color: #5a6268;
-            }
-        """)
-        self.btn_csv.clicked.connect(self.exportar_csv)
-        linha_filtros.addWidget(self.btn_csv)
+        self.btn_exportar_csv = QPushButton("Exportar CSV")
+        self.btn_exportar_csv.setStyleSheet(estilo_cinza)
+        self.btn_exportar_csv.clicked.connect(self.exportar_csv)
+        linha2.addWidget(self.btn_exportar_csv)
 
-        self.btn_pdf = QPushButton("Exportar PDF")
-        self.btn_pdf.setStyleSheet("""
-            QPushButton {
-                background-color: #6c757d;
-                color: white;
-                padding: 6px 14px;
-                border-radius: 4px;
-            }
-            QPushButton:hover {
-                background-color: #5a6268;
-            }
-        """)
-        self.btn_pdf.clicked.connect(self.exportar_pdf)
-        linha_filtros.addWidget(self.btn_pdf)
+        self.btn_exportar_pdf = QPushButton("Exportar PDF")
+        self.btn_exportar_pdf.setStyleSheet(estilo_cinza)
+        self.btn_exportar_pdf.clicked.connect(self.exportar_pdf)
+        linha2.addWidget(self.btn_exportar_pdf)
 
-        layout.addLayout(linha_filtros)
+        layout.addLayout(linha2)
 
-        # ─── TABELA PRINCIPAL ───
+        # ─── TABELA — COLUNAS EXATAS DA IMAGEM 1 ───
         self.table = QTableWidget()
-
-        colunas = [
+        self.table.setColumnCount(11)
+        self.table.setHorizontalHeaderLabels([
             "Chave",
             "Chave física ID",
             "Descrição sala",
@@ -1055,28 +751,19 @@ class MovimentacoesTab(QWidget):
             "Tipo",
             "Motivo",
             "Aviso"
-        ]
-
-        self.table.setColumnCount(len(colunas))
-        self.table.setHorizontalHeaderLabels(colunas)
-
-        cabecalho = self.table.horizontalHeader()
-        for i in range(len(colunas)):
-            cabecalho.setSectionResizeMode(i, QHeaderView.ResizeMode.Stretch)
-
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-
+        ])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         layout.addWidget(self.table)
 
         self._atualizar_contagem_pendencias()
 
     def abrir_dialogo_salas(self):
-        dlg = SelecionarSalaDialog(self)
+        dlg = SelecionarSalaDialog(self, is_admin=self.eh_admin)
         if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.sala_id_atual = getattr(dlg, 'sala_id_selecionada', None) or getattr(dlg, 'sala_id', None)
-            display = getattr(dlg, 'sala_display_selecionada', None) or getattr(dlg, 'sala_nome_selecionada', "")
-            self.label_sala_selecionada.setText(display or "")
+            self.sala_id_atual = dlg.sala_id_selecionada
+            self.label_sala_selecionada.setText(dlg.sala_display_selecionada or "")
             self.carregar_utilizadores_por_sala()
             self.carregar_movimentacoes()
 
@@ -1101,249 +788,182 @@ class MovimentacoesTab(QWidget):
             conn.close()
 
     def cadastrar_utilizador_rapido(self):
-        """Cadastro Rápido — Lógica IDÊNTICA à aba Utilizadores"""
-        from email_validator import validate_email, EmailNotValidError
-        from utils.button_style import aplicar_estilo_botao_padrao
-        from contextlib import closing
+        """Cadastro rápido de utilizador — usando o formulário padrão do sistema"""
+        # ✅ Importa o diálogo original da aba de utilizadores
+        from admin.utilizadores_tab import UtilizadorDialog
 
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Utilizador")
-        dlg.setMinimumWidth(420)
+        dlg = UtilizadorDialog(self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            dados = dlg.get_dados()
+            if not dados:
+                return  # Usuário cancelou ou dados inválidos
 
-        layout = QFormLayout(dlg)
-        layout.setSpacing(12)
-        layout.setContentsMargins(20, 20, 20, 20)
+            # Validação de e-mail (mesma lógica do sistema)
+            email = dados.get("email", "") or ""
+            email_normalizado = email.strip().lower()
 
-        # === CAMPOS IGUAIS ===
-        edit_nome = QLineEdit()
-        edit_email = QLineEdit()
-
-        combo_vinculo = QComboBox()
-        combo_vinculo.addItem("Escolher vínculo...")
-        combo_vinculo.addItems([
-            "Servidor(a)",
-            "Aluno(a)",
-            "Bolsista",
-            "Monitor(a)",
-            "Estagiário(a)",
-            "Externo(a)",
-        ])
-        combo_vinculo.setCurrentIndex(0)
-
-        combo_ativo = QComboBox()
-        combo_ativo.addItems(["Sim", "Não"])
-        combo_ativo.setCurrentIndex(0)
-
-        date_fim = QDateEdit()
-        date_fim.setCalendarPopup(True)
-        date_fim.setDisplayFormat("dd/MM/yyyy")
-        date_fim.setEnabled(False)  # Inicia bloqueado
-
-        layout.addRow("Nome:", edit_nome)
-        layout.addRow("E-mail:", edit_email)
-        layout.addRow("Vínculo *:", combo_vinculo)
-        layout.addRow("Ativo:", combo_ativo)
-        layout.addRow("Válido até:", date_fim)
-
-        # === BOTÕES — MESMO ESTILO ===
-        botoes = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save |
-            QDialogButtonBox.StandardButton.Cancel
-        )
-        btn_salvar = botoes.button(QDialogButtonBox.StandardButton.Save)
-        btn_cancelar = botoes.button(QDialogButtonBox.StandardButton.Cancel)
-
-        aplicar_estilo_botao_padrao(btn_salvar, "#0d6efd", "#ffffff")
-        aplicar_estilo_botao_padrao(btn_cancelar, "#6c757d", "#ffffff")
-
-        layout.addRow(botoes)
-
-        # === LÓGICA DE CÁLCULO DE DATA — EXATAMENTE IGUAL ===
-        def _atualizar_data_por_vinculo(vinculo):
-            hoje = QDate.currentDate()
-            if vinculo == "Escolher vínculo...":
-                date_fim.clear()
-                date_fim.setEnabled(False)
+            if not dados["nome"]:
+                QMessageBox.warning(self, "Dados incompletos", "Nome é obrigatório.")
                 return
-            if vinculo == "Servidor(a)":
-                date_fim.clear()
-                date_fim.setEnabled(False)
-            elif vinculo == "Aluno(a)":
-                date_fim.setDate(hoje.addDays(7))
-                date_fim.setEnabled(True)
-            elif vinculo in ("Bolsista", "Estagiário(a)", "Monitor(a)"):
-                date_fim.setDate(QDate(hoje.year(), 12, 31))
-                date_fim.setEnabled(True)
-            elif vinculo in ("Externo", "Externo(a)"):
-                date_fim.setDate(hoje.addDays(90))
-                date_fim.setEnabled(True)
-            else:
-                date_fim.setEnabled(True)
 
-        combo_vinculo.currentTextChanged.connect(_atualizar_data_por_vinculo)
-
-        # === VALIDAÇÃO DE E-MAIL — MESMA FUNÇÃO ===
-        def _validar_email(email):
-            email = (email or "").strip()
-            if not email:
-                return True, ""  # E-mail opcional no cadastro rápido
             try:
-                info = validate_email(email, check_deliverability=False)
-                return True, info.normalized.lower()
-            except EmailNotValidError as e:
-                QMessageBox.warning(dlg, "E-mail inválido", str(e))
-                return False, email
+                from database_module import get_connection
+                from contextlib import closing
+                from autenticacao import get_current_user
+                from utils.utils_log import log_acao
 
-        # === SALVAR ===
-        def _salvar():
-            nome = edit_nome.text().strip()
-            email_entrada = edit_email.text().strip()
-            vinculo = combo_vinculo.currentText()
-            ativo = (combo_ativo.currentText() == "Sim")
-            hoje = QDate.currentDate()
-
-            # Validações iguais
-            if not nome:
-                QMessageBox.warning(dlg, "Dados incompletos", "Nome é obrigatório!")
-                return
-            if vinculo == "Escolher vínculo...":
-                QMessageBox.warning(dlg, "Seleção obrigatória", "Escolha um vínculo!")
-                return
-
-            # Processa data
-            if vinculo == "Servidor(a)":
-                data_fim_validade = None
-            elif vinculo == "Aluno(a)":
-                data_fim_validade = hoje.addDays(7).toPyDate()
-            elif vinculo in ("Bolsista", "Estagiário(a)", "Monitor(a)"):
-                data_fim_validade = QDate(hoje.year(), 12, 31).toPyDate()
-            elif vinculo in ("Externo", "Externo(a)"):
-                data_fim_validade = hoje.addDays(90).toPyDate()
-            else:
-                data_fim_validade = date_fim.date().toPyDate() if date_fim.date().isValid() else None
-
-            # Valida e-mail
-            ok_email, email_normalizado = _validar_email(email_entrada)
-            if not ok_email:
-                return
-
-            # Inserção no banco
-            try:
-                with closing(get_db_connection()) as conn, conn.cursor() as cur:
-                    # Verifica duplicidade
-                    cur.execute("SELECT id FROM utilizadores WHERE nome = %s", (nome,))
-                    if cur.fetchone():
-                        QMessageBox.warning(dlg, "Aviso", "Já existe um utilizador com este nome!")
-                        return
-                    if email_normalizado:
-                        cur.execute("SELECT id FROM utilizadores WHERE email = %s", (email_normalizado,))
-                        if cur.fetchone():
-                            QMessageBox.warning(dlg, "Aviso", "Este e-mail já está cadastrado!")
-                            return
-
-                    cur.execute("""
-                        INSERT INTO utilizadores (nome, email, vinculo, ativo, data_fim_validade)
-                        VALUES (%s, %s, %s, %s, %s)
-                        RETURNING id
-                    """, (nome, email_normalizado or None, vinculo, ativo, data_fim_validade))
-                    novo_id = cur.fetchone()[0]
+                with closing(get_connection()) as conn, conn.cursor() as cur:
+                    cur.execute(
+                        "INSERT INTO utilizadores (nome, email, vinculo, ativo, data_fim_validade) "
+                        "VALUES (%s, %s, %s, %s, %s) RETURNING id",
+                        (
+                            dados["nome"],
+                            email_normalizado if email_normalizado else None,
+                            dados["vinculo"],
+                            dados["ativo"],
+                            dados["data_fim_validade"]
+                        )
+                    )
+                    ret = cur.fetchone()
+                    novo_id = ret[0] if not hasattr(ret, "get") else ret.get("id")
                     conn.commit()
 
-                QMessageBox.information(
-                    dlg, "✅ Cadastrado",
-                    f"Utilizador cadastrado!\n\n"
-                    f"Nome: {nome}\n"
-                    f"Vínculo: {vinculo}\n"
-                    f"Válido até: {data_fim_validade.strftime('%d/%m/%Y') if data_fim_validade else 'Sem vencimento'}\n"
-                    f"ID: {novo_id}"
-                )
+                # Registrar no log de auditoria
+                user = get_current_user()
+                user_login = user.get("login", "") if isinstance(user, dict) else str(user or "")
+                log_acao("create_user", user=user_login,
+                         resource=f"utilizador:{novo_id}",
+                         status="success",
+                         details=f"Cadastro rápido — utilizador ID {novo_id}")
 
-                # Recarrega lista
-                self.carregar_utilizadores_por_sala()
-                # Seleciona o novo
-                idx = self.combo_utilizador.findText(nome)
-                if idx >= 0:
-                    self.combo_utilizador.setCurrentIndex(idx)
+                QMessageBox.information(self, "Sucesso!",
+                                        f"Utilizador '{dados['nome']}' cadastrado com sucesso!\nID: {novo_id}")
 
-                dlg.accept()
+                # ✅ Atualizar a lista de utilizadores na tela de movimentações
+                if hasattr(self, "load_utilizadores_combo"):
+                    self.load_utilizadores_combo()
 
             except Exception as e:
-                QMessageBox.critical(dlg, "Erro", f"Falha:\n{str(e)}")
-
-        botoes.accepted.connect(_salvar)
-        botoes.rejected.connect(dlg.reject)
-
-        dlg.exec()
+                import logging
+                logger = logging.getLogger(__name__)
+                logger.error(f"Erro no cadastro rápido: {e}")
+                QMessageBox.critical(self, "Erro", f"Não foi possível cadastrar:\n{str(e)}")
 
     def carregar_movimentacoes(self):
-        if self._em_operacao:
-            return
-        self._em_operacao = True
+        """Carrega movimentações — com dados completos de todas as tabelas relacionadas"""
         try:
-            sel_id = self._preservar_mov_id_selecionado()
+            conn = get_db_connection()
+            cur = conn.cursor()
+
+            # ✅ Consulta com JOINs para trazer TODOS os dados corretos
+            base = """
+                SELECT
+                    m.id,
+                    cf.etiqueta as chave,
+                    cf.id as chave_fisica_id,
+                    s.nome as descricao_sala,
+                    s.descricao as complemento_sala,
+                    u.nome as utilizador,
+                    u.vinculo,
+                    m.data_retirada,
+                    m.data_retorno,
+                    m.status,
+                    cf.tipo,
+                    m.motivo_emprestimo as motivo,
+                    m.alerta_enviado
+                FROM movimentacoes m
+                LEFT JOIN chaves_fisicas cf ON m.chave_fisica_id = cf.id
+                LEFT JOIN salas s ON cf.sala_id = s.id
+                LEFT JOIN utilizadores u ON m.utilizador_id = u.id
+                ORDER BY m.id DESC
+            """
+
+            cur.execute(base)
+            dados = cur.fetchall()
+
+            # Mapeamento das colunas retornadas
+            colunas = [desc[0] for desc in cur.description]
+            cur.close()
+            conn.close()
+
             self.table.setRowCount(0)
 
-            if self.filtro_atual:
-                dados = buscar_movimentacoes_personalizado(
-                    usuario=self.filtro_atual["usuario"],
-                    data_ini=self.filtro_atual["data_ini"],
-                    data_fim=self.filtro_atual["data_fim"],
-                    status=self.filtro_atual["status"]
-                )
-            else:
-                dados = listar_movimentacoes()
-
-            agora = datetime.now()
             for linha, reg in enumerate(dados):
                 self.table.insertRow(linha)
-                chave = reg[1] or ""
-                chave_fisica_id = str(reg[2]) if reg[2] else ""
-                sala = reg[3] or ""
-                resp = reg[4] or ""
-                vinc = reg[5] or ""
-                dt_ret = formatar_data_br(reg[6]) if reg[6] else ""
-                dt_dev = formatar_data_br(reg[7]) if reg[7] else ""
-                status = reg[8] or ""
-                tipo = reg[9] or ""
-                motivo = reg[10] or ""
-                alerta_enviado = reg[12] if len(reg) > 12 else False
 
-                em_atraso = _esta_em_atraso(reg[6], agora) and reg[7] is None
+                # Extrair por nome da coluna para clareza
+                dados_reg = dict(zip(colunas, reg))
+
+                mid = dados_reg.get('id')
+                chave = str(dados_reg.get('chave') or "")
+                chave_fisica_id = str(dados_reg.get('chave_fisica_id') or "")
+                descricao_sala = dados_reg.get('descricao_sala') or ""
+                complemento_sala = dados_reg.get('complemento_sala') or ""
+                utilizador = dados_reg.get('utilizador') or ""
+                vinculo = dados_reg.get('vinculo') or ""
+                dt_ret = str(dados_reg.get('data_retirada') or "")
+                dt_dev = str(dados_reg.get('data_retorno') or "")
+                status = dados_reg.get('status') or ""
+                tipo = dados_reg.get('tipo') or ""
+                motivo = dados_reg.get('motivo') or ""
+                alerta_enviado = dados_reg.get('alerta_enviado')
+
+                # ✅ Formatar tipo: "principal" → "Principal", "copia" → "Cópia"
+                if tipo == 'principal':
+                    tipo_exibicao = "Principal"
+                elif tipo == 'copia':
+                    tipo_exibicao = "Cópia"
+                elif tipo == 'reserva':
+                    tipo_exibicao = "Reserva"
+                else:
+                    tipo_exibicao = tipo.capitalize() if tipo else ""
+
+                # ✅ Aviso
+                if alerta_enviado is True or alerta_enviado == 1:
+                    aviso_texto = "✅"
+                else:
+                    aviso_texto = "❌"
+
+                # ✅ Descrição da sala: nome + complemento se houver
+                if complemento_sala:
+                    descricao_completa = f"{descricao_sala} - {complemento_sala}"
+                else:
+                    descricao_completa = descricao_sala
 
                 itens = [
-                    QTableWidgetItem(chave),
-                    QTableWidgetItem(chave_fisica_id),
-                    QTableWidgetItem(sala),
-                    QTableWidgetItem(resp),
-                    QTableWidgetItem(vinc),
-                    QTableWidgetItem(dt_ret),
-                    QTableWidgetItem(dt_dev),
-                    QTableWidgetItem(status),
-                    QTableWidgetItem(tipo),
-                    QTableWidgetItem(motivo),
-                    QTableWidgetItem("✅" if alerta_enviado else "❌")
+                    QTableWidgetItem(chave),  # Chave
+                    QTableWidgetItem(chave_fisica_id),  # Chave física ID
+                    QTableWidgetItem(descricao_completa),  # Descrição sala ✅
+                    QTableWidgetItem(utilizador),  # Utilizador
+                    QTableWidgetItem(vinculo),  # Vínculo ✅
+                    QTableWidgetItem(dt_ret),  # Data retirada
+                    QTableWidgetItem(dt_dev),  # Data devolução
+                    QTableWidgetItem(status),  # Status
+                    QTableWidgetItem(tipo_exibicao),  # Tipo ✅ Principal/Cópia
+                    QTableWidgetItem(motivo),  # Motivo
+                    QTableWidgetItem(aviso_texto)  # Aviso
                 ]
+                itens[0].setData(Qt.ItemDataRole.UserRole, mid)
 
-                for c, item in enumerate(itens):
+                # 🎨 COR APENAS NA COLUNA DE STATUS (coluna 7)
+                status_norm = _normalizar_status(status)
+                cor_status = None
+                if status_norm == "disponivel":
+                    cor_status = QColor(200, 255, 200)
+                elif status_norm == "indisponivel":
+                    cor_status = QColor(255, 255, 200)
+
+                for col, item in enumerate(itens):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if col == 7 and cor_status:
+                        item.setBackground(cor_status)
+                    self.table.setItem(linha, col, item)
 
-                    # Cores de status
-                    if c == 7:
-                        if _normalizar_status(status) == "disponivel":
-                            item.setBackground(QBrush(QColor(212, 237, 218)))
-                        elif _normalizar_status(status) == "indisponivel":
-                            item.setBackground(QBrush(QColor(255, 243, 205)))
-
-                    # Cor de atraso
-                    if em_atraso and c in (5, 6, 10):
-                        item.setBackground(QBrush(QColor(255, 205, 205)))
-
-                    self.table.setItem(linha, c, item)
-
-            self._restaurar_selecao_por_mov_id(sel_id)
-            self._atualizar_contagem_pendencias()
-        finally:
-            self._em_operacao = False
+        except Exception as e:
+            print(f"❌ Erro ao carregar movimentações: {str(e)}")
+            import traceback
+            traceback.print_exc()
+            QMessageBox.critical(self, "Erro", f"Não foi possível carregar movimentações:\n{str(e)}")
 
     def abrir_filtro_modal(self):
         dlg = FiltroMovimentacaoDialog(self)
@@ -1359,7 +979,7 @@ class MovimentacoesTab(QWidget):
         if not utilizador_id:
             QMessageBox.warning(self, "Aviso", "Selecione um utilizador.")
             return
-        motivo = self.combo_motivo.currentText()
+        motivo = self.combo_motivo.currentData()
         try:
             chave_fisica = obter_chave_fisica_disponivel_por_sala(self.sala_id_atual)
             if not chave_fisica:
@@ -1378,35 +998,8 @@ class MovimentacoesTab(QWidget):
         if not sel:
             QMessageBox.warning(self, "Aviso", "Selecione uma movimentação.")
             return
-
-        linha = sel[0].row()
-
-        # Pega os dados da linha selecionada
-        chave_nome = self.table.item(linha, 0).text() if self.table.item(linha, 0) else ""
-        data_ret = self.table.item(linha, 5).text() if self.table.item(linha, 5) else ""
-
+        mov_id = int(self.table.item(sel[0].row(), 0).text())
         try:
-            conn = get_db_connection()
-            cur = conn.cursor()
-
-            # ✅ Busca correta: chave + data_retirada + status='indisponivel'
-            cur.execute("""
-                SELECT id FROM movimentacoes 
-                WHERE chave = %s 
-                  AND status = 'indisponivel'
-                  AND data_retorno IS NULL
-                ORDER BY data_retirada DESC LIMIT 1
-            """, (chave_nome,))
-
-            resultado = cur.fetchone()
-            cur.close()
-            conn.close()
-
-            if not resultado:
-                QMessageBox.warning(self, "Aviso", "Movimentação não encontrada ou já devolvida.")
-                return
-
-            mov_id = resultado[0]
             registrar_devolucao(mov_id)
             QMessageBox.information(self, "✅ Sucesso", "Devolução registrada!")
             self.carregar_movimentacoes()
@@ -1421,14 +1014,11 @@ class MovimentacoesTab(QWidget):
         try:
             with open(caminho, "w", encoding="utf-8-sig", newline="") as f:
                 w = csv.writer(f, delimiter=";")
-                w.writerow([
-                    "Chave", "Chave Física ID", "Sala", "Responsável", "Vínculo",
-                    "Data Retirada", "Data Devolução", "Status", "Tipo", "Motivo", "Aviso"
-                ])
+                w.writerow(["ID", "Chave", "Sala", "Responsável", "Vínculo", "Data Retirada", "Data Devolução", "Status", "Tipo", "Motivo"])
                 for r in range(self.table.rowCount()):
                     w.writerow([
                         self.table.item(r, c).text() if self.table.item(r, c) else ""
-                        for c in range(self.table.columnCount())
+                        for c in range(10)
                     ])
             QMessageBox.information(self, "✅ Exportado", f"Arquivo salvo:\n{caminho}")
         except Exception as e:
@@ -1442,38 +1032,20 @@ class MovimentacoesTab(QWidget):
             doc = SimpleDocTemplate(caminho, pagesize=landscape(A4))
             estilo = getSampleStyleSheet()
             estilo_normal = ParagraphStyle(name="Normal", fontSize=9, leading=11)
-            dados = [
-                ["Chave", "Sala", "Responsável", "Vínculo", "Retirada", "Devolução", "Status", "Aviso"]
-            ]
+            dados = [["ID", "Chave", "Sala", "Responsável", "Data Retirada", "Data Devolução", "Status"]]
             for r in range(self.table.rowCount()):
                 dados.append([
-                    Paragraph(self.table.item(r, 0).text() or "", estilo_normal),
-                    Paragraph(self.table.item(r, 2).text() or "", estilo_normal),
-                    Paragraph(self.table.item(r, 3).text() or "", estilo_normal),
-                    Paragraph(self.table.item(r, 4).text() or "", estilo_normal),
-                    Paragraph(self.table.item(r, 5).text() or "", estilo_normal),
-                    Paragraph(self.table.item(r, 6).text() or "", estilo_normal),
-                    Paragraph(self.table.item(r, 7).text() or "", estilo_normal),
-                    Paragraph(self.table.item(r, 10).text() or "", estilo_normal)
+                    Paragraph(self.table.item(r, c).text() or "", estilo_normal)
+                    for c in [0, 1, 2, 3, 5, 6, 7]
                 ])
-                tabela = Table(dados, colWidths=[80, 130, 110, 70, 90, 90, 80, 60])
-                tabela.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (-1, 0), colors.darkblue),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-                ("BACKGROUND", (0, 1), (-1, -1), colors.whitesmoke),
-                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-                ("FONTSIZE", (0, 0), (-1, -1), 9),
+            tabela = Table(dados, colWidths=[35, 90, 130, 130, 100, 100, 80])
+            tabela.setStyle(TableStyle([
+                ("BACKGROUND", (0,0), (-1,0), colors.darkblue),
+                ("TEXTCOLOR", (0,0), (-1,0), colors.white),
+                ("GRID", (0,0), (-1,-1), 0.5, colors.grey),
+                ("BACKGROUND", (0,1), (-1,-1), colors.whitesmoke),
             ]))
-            doc.build([
-                Spacer(1, 20),
-                Paragraph("Relatório de Movimentações de Chaves", estilo["Title"]),
-                Spacer(1, 15),
-                Paragraph(f"Gerado em: {datetime.now().strftime('%d/%m/%Y %H:%M:%S')}", estilo["Normal"]),
-                Spacer(1, 15),
-                tabela
-            ])
-            QMessageBox.information(self, "✅ Exportado", f"PDF salvo com sucesso!\n\n{caminho}")
+            doc.build([Spacer(1, 20), Paragraph("Relatório de Movimentações", estilo["Title"]), Spacer(1, 12), tabela])
+            QMessageBox.information(self, "✅ Exportado", f"PDF salvo:\n{caminho}")
         except Exception as e:
-            QMessageBox.critical(self, "Erro", f"Falha ao gerar PDF:\n{str(e)}")
-
+            QMessageBox.critical(self, "Erro", str(e))

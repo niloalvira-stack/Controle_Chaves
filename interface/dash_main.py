@@ -2,7 +2,7 @@ import config
 from utils.caminhos import caminho_recurso
 import traceback
 from datetime import datetime
-
+from utils.saude_sistema import executar_checkup_completo
 from admin.utilizadores_tab import UtilizadoresTab
 from admin.admin import AdminTab
 from admin.log_viewer_tab import LogViewerTab
@@ -153,7 +153,51 @@ class DashMain(QMainWindow):
         self.feedback_label.hide()
         layout_principal.addWidget(self.feedback_label)
 
+        # ⚠️ Salvar referência do layout para usar na verificação de saúde
+        self.layout_principal = layout_principal
+
         self.load_tabs()
+
+        # ⚠️ Executa verificação de saúde APÓS criar o layout_principal
+        self.verificar_saude_ao_iniciar()
+
+    def verificar_saude_ao_iniciar(self):
+        """Executa um checkup rápido e mostra um aviso na tela se houver problema"""
+        try:
+            relatorio = executar_checkup_completo()
+
+            if relatorio["geral"]["status"] == "critico":
+                # 🔴 Problema crítico — aviso vermelho bem visível!
+                self.aviso_saude = QLabel("🔴 ALERTA CRÍTICO: Verifique a Saúde do Sistema na Administração!")
+                self.aviso_saude.setStyleSheet("""
+                    QLabel {
+                        background-color: #dc3545;
+                        color: white;
+                        font-weight: bold;
+                        padding: 10px;
+                        border-radius: 6px;
+                        font-size: 14px;
+                    }
+                """)
+                self.layout_principal.insertWidget(0, self.aviso_saude)
+
+            elif relatorio["geral"]["status"] == "alerta":
+                # ⚠️ Alerta — aviso amarelo
+                self.aviso_saude = QLabel("⚠️ ATENÇÃO: Há itens que merecem verificação na Saúde do Sistema!")
+                self.aviso_saude.setStyleSheet("""
+                    QLabel {
+                        background-color: #ffc107;
+                        color: black;
+                        font-weight: bold;
+                        padding: 10px;
+                        border-radius: 6px;
+                        font-size: 14px;
+                    }
+                """)
+                self.layout_principal.insertWidget(0, self.aviso_saude)
+
+        except Exception as e:
+            print(f"Erro ao verificar saúde no dashboard: {e}")
 
     def atualizar_hora(self):
         self.label_hora.setText(datetime.now().strftime("%d/%m/%Y %H:%M:%S"))
@@ -269,4 +313,3 @@ class DashMain(QMainWindow):
             if hasattr(self, nome_timer):
                 getattr(self, nome_timer).stop()
         super().closeEvent(event)
-

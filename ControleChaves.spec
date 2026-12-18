@@ -1,4 +1,10 @@
 # -*- mode: python ; coding: utf-8 -*-
+"""
+Arquivo de configuração PyInstaller — Controle de Chaves
+IFRS Campus Alvorada
+Versão: 2.1 — Com suporte a Matplotlib/Numpy
+"""
+
 block_cipher = None
 
 a = Analysis(
@@ -38,7 +44,7 @@ a = Analysis(
         'utils.validacao',
         'utils.email_service',
         'utils.config_app',
-        'utils.button_style',  # ✅ Adicionado — usado nos botões
+        'utils.button_style',
 
         # Módulos do sistema
         'controle.movimentacoes',
@@ -47,20 +53,35 @@ a = Analysis(
         'admin.admin',
         'admin.log_viewer_tab',
         'relatorios.relatorios_tab',
+        'relatorios.relatorios_graficos',
 
-        # Relatórios
+        # Relatórios — ReportLab
         'reportlab',
         'reportlab.lib',
         'reportlab.lib.styles',
         'reportlab.lib.pagesizes',
         'reportlab.platypus',
         'reportlab.pdfbase',
-        'reportlab.pdfbase.pdfmetrics',  # ✅ Adicionado — evita erro de fonte
+        'reportlab.pdfbase.pdfmetrics',
+        'reportlab.pdfbase.ttfonts',
+
+        # Gráficos — Matplotlib
+        'matplotlib',
+        'matplotlib.backends',
+        'matplotlib.backends.backend_qtagg',
+        'matplotlib.figure',
+        'matplotlib.pyplot',
+        'matplotlib.cm',
+        'matplotlib.colors',
+
+        # Dados Numéricos
+        'numpy',
 
         # E-mail
         'email',
         'email.mime.multipart',
         'email.mime.text',
+        'smtplib',
 
         # Validação e segurança
         'email_validator',
@@ -69,6 +90,7 @@ a = Analysis(
         # Outros
         'datetime',
         'pathlib',
+        'csv',
     ],
     hookspath=[],
     hooksconfig={},
@@ -78,6 +100,7 @@ a = Analysis(
         'qrcode',
         'cv2',
         'tkinter',
+        'pandas',
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
@@ -101,11 +124,11 @@ exe = EXE(
     upx=True,
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=False,  # ✅ False = sem janela de terminal (só a interface gráfica)
+    console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    # icon='assets/icon.ico'  # ✅ Descomente quando tiver o ícone pronto!
+    # icon='assets/icon.ico'
 )

@@ -6,7 +6,7 @@ from admin.usuarios import UsuariosTab
 from admin.predios import PrediosTab
 from admin.anexos import AnexosTab
 from admin.salas import SalasTab
-
+from admin.saude_sistema_tab import SaudeSistemaTab
 
 class AdminTab(QWidget):
     def __init__(self, current_user=None):
@@ -28,4 +28,6 @@ class AdminTab(QWidget):
         self.tabs.addTab(self.predios_tab, "Prédios")
         self.tabs.addTab(self.anexos_tab, "Anexos")
 
+        self.tab_saude = SaudeSistemaTab()
+        self.tabs.addTab(self.tab_saude, "🩺 Saúde do Sistema")
 
